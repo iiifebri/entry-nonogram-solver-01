@@ -2,7 +2,7 @@
 import{mkdirSync,readdirSync,readFileSync,writeFileSync}from'node:fs';
 import{join}from'node:path';
 const I=process.env.MAKEFUN_INPUT_DIR??'/input',O=process.env.MAKEFUN_OUTPUT_DIR??'/output';
-const WG=520000,RS=5000,PB=8000,PG=2000,NP=400;
+const WG=1340000,RS=5000,PBR=100000,PBN=8000,PG=2000,NP=400,NPR=20;
 let G=0;
 const ps=[];
 for(const id of readdirSync(I).sort()){
@@ -19,7 +19,7 @@ ps.sort((a,b)=>a.W*a.H-b.W*b.H||(a.id<b.id?-1:1));
 for(let pi=0;pi<ps.length;pi++){
   try{
     const p=ps[pi],mx=Math.max(p.W,p.H);
-    const cap=mx<=30?10000:mx<=50?60000:90000;
+    const cap=mx<=30?10000:mx<=50?150000:250000;
     const bud=Math.min(cap,WG-G-RS*(ps.length-pi-1));
     if(bud>0)writeGrid(p,solve(p,bud));
   }catch(e){}
@@ -104,11 +104,13 @@ function solve(p,bud){
     }
     return 1;
   }
-  function setCell(T,i,v){
+  function setCell(T,i,v,s){
     if(T.g[i]!==0)return;
     T.g[i]=v;T.tr.push(i);T.unk--;
     const r=(i/W)|0,c=i%W;
-    T.rU[r]--;T.cU[c]--;T.dR[r]=1;T.dC[c]=1;
+    T.rU[r]--;T.cU[c]--;
+    if(s!==1)T.dR[r]=1;
+    if(s!==2)T.dC[c]=1;
   }
   function undoTo(T,m){
     for(let j=T.tr.length-1;j>=m;j--){
@@ -123,14 +125,14 @@ function solve(p,bud){
     for(let j=0;j<W;j++)lv[j]=T.g[r*W+j];
     B.w++;
     if(!dp(T.rows[r],lv,W))return false;
-    for(let j=0;j<W;j++)if(dv[j])setCell(T,r*W+j,dv[j]);
+    for(let j=0;j<W;j++)if(dv[j])setCell(T,r*W+j,dv[j],1);
     return true;
   }
   function lineC(T,c){
     for(let j=0;j<H;j++)lv[j]=T.g[j*W+c];
     B.w++;
     if(!dp(T.cols[c],lv,H))return false;
-    for(let j=0;j<H;j++)if(dv[j])setCell(T,j*W+c,dv[j]);
+    for(let j=0;j<H;j++)if(dv[j])setCell(T,j*W+c,dv[j],2);
     return true;
   }
   function prop(T,lim){
@@ -164,28 +166,54 @@ function solve(p,bud){
     }
     return true;
   }
+  function trial(i,v,limP){
+    const tg=st0.g.slice();tg[i]=v;
+    const t={W,H,rows,cols,g:tg,tr:[],unk:st0.unk-1,dR:new Uint8Array(H),dC:new Uint8Array(W),rU:st0.rU.slice(),cU:st0.cU.slice()};
+    const r=(i/W)|0,c=i%W;
+    t.rU[r]--;t.cU[c]--;t.dR[r]=1;t.dC[c]=1;
+    return{s:prop(t,limP),t};
+  }
   function probe(limP){
-    for(let i=0;i<W*H;i++){
-      if(st0.g[i]!==0)continue;
-      if(B.w>=limP)return 2;
-      for(let v=1;v<=2;v++){
-        const tg=st0.g.slice();tg[i]=v;
-        const t2={W,H,rows,cols,g:tg,tr:[],unk:st0.unk-1,dR:new Uint8Array(H),dC:new Uint8Array(W),rU:st0.rU.slice(),cU:st0.cU.slice()};
-        const r=(i/W)|0,c=i%W;
-        t2.rU[r]--;t2.cU[c]--;t2.dR[r]=1;t2.dC[c]=1;
-        const s2=prop(t2,limP);
-        if(s2===3){for(let j=0;j<W*H;j++)st0.g[j]=tg[j];st0.unk=0;return 3;}
-        if(s2===1){
-          setCell(st0,i,3-v);
-          const s3=prop(st0,B.lim);
-          if(s3===3)return 3;
-          if(s3===1)return 1;
-          if(s3===2)return 2;
-          break;
+    for(;;){
+      let moved=false;
+      for(let i=0;i<W*H;i++){
+        if(st0.g[i]!==0)continue;
+        if(B.w>=limP)return 2;
+        const a=trial(i,1,limP);
+        if(a.s===3){st0.g.set(a.t.g);st0.unk=0;return 3;}
+        if(a.s===2)return 2;
+        if(a.s===1){
+          setCell(st0,i,2);
+          const s=prop(st0,limP);
+          if(s===3)return 3;
+          if(s===1)return 1;
+          if(s===2)return 2;
+          moved=true;continue;
+        }
+        const b=trial(i,2,limP);
+        if(b.s===3){st0.g.set(b.t.g);st0.unk=0;return 3;}
+        if(b.s===2)return 2;
+        if(b.s===1){
+          setCell(st0,i,1);
+          const s=prop(st0,limP);
+          if(s===3)return 3;
+          if(s===1)return 1;
+          if(s===2)return 2;
+          moved=true;continue;
+        }
+        let ch=false;
+        for(const j of a.t.tr)if(a.t.g[j]!==0&&a.t.g[j]===b.t.g[j]&&st0.g[j]===0){setCell(st0,j,a.t.g[j]);ch=true;}
+        if(ch){
+          const s=prop(st0,limP);
+          if(s===3)return 3;
+          if(s===1)return 1;
+          if(s===2)return 2;
+          moved=true;
         }
       }
+      if(!moved)return B.w>=limP?2:0;
+      if(B.w>=limP)return 2;
     }
-    return B.w>=limP?2:0;
   }
   function branch(){
     let bi=-1,bn=1e9,br=true;
@@ -223,9 +251,9 @@ function solve(p,bud){
   if(st===1||st===2){G+=B.w;return best;}
   snap();
   if(st0.unk<=PG){
-    st=probe(Math.min(B.lim,B.w+PB));
+    st=probe(Math.min(B.lim,B.w+PBR));
     if(st===3){G+=B.w;return verify()?g:best;}
-    if(st===1||st===2){G+=B.w;return best;}
+    if(st===1){G+=B.w;return best;}
     snap();
   }
   let lastProbeUnk=-1;
@@ -235,11 +263,11 @@ function solve(p,bud){
     if(st===1){if(!backtrack()){G+=B.w;return best;}continue;}
     if(st===2){G+=B.w;return best;}
     snap();
-    if(st0.unk<=NP&&st0.unk!==lastProbeUnk){
+    if(st0.unk<=NP&&(lastProbeUnk<0||lastProbeUnk-st0.unk>=NPR)){
       lastProbeUnk=st0.unk;
-      st=probe(Math.min(B.lim,B.w+PB));
+      st=probe(Math.min(B.lim,B.w+PBN));
       if(st===3){G+=B.w;return verify()?g:best;}
-      if(st===1||st===2){G+=B.w;return best;}
+      if(st===1){if(!backtrack()){G+=B.w;return best;}continue;}
       snap();
       continue;
     }
